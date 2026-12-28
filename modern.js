@@ -15,13 +15,28 @@ function SaveAsFile() {
         return;
     }
     
+    if (hasLoadError) {
+        alert("先前存檔讀取失敗，為避免覆蓋原有資料，已停用存檔功能");
+        return;
+    }
+
+    var encryptedCollected;
+    try {
+        var encodedCollected = encodeCollection(collected);
+        encryptedCollected = CryptoJS.AES.encrypt(encodedCollected, Math.E.toString()).toString();
+    } catch (e) {
+        console.error("存檔編碼失敗:", e);
+        alert("存檔編碼失敗：" + e.message);
+        return;
+    }
+
     // 正常模式保存到雲端
     $.ajax({
         url: "https://docs.google.com/forms/u/0/d/e/1FAIpQLScQSz-APwiTTyfzr63kHGc56nBaG-X25G9MLPkT9NZv3vl7_A/formResponse",
         crossDomain: true,
         data: {
           "entry.784132201": userNameEncrypted,
-          "entry.1653586583": CryptoJS.AES.encrypt(JSON.stringify(collected), Math.E.toString()).toString(),
+          "entry.1653586583": encryptedCollected,
           "entry.1505504360": CryptoJS.AES.encrypt(JSON.stringify(bg_list), Math.E.toString()).toString()
         },
         type: "POST", 
@@ -42,7 +57,7 @@ function DownloadAsFile(t,f,m){
 }
 
 // ===== 原始變數定義 - 保持不變 =====
-var file, lim, fes, fake, flim, bf, record, userName="", userData, userNameEncrypted, mode = 0, attr = 0;
+var file, lim, fes, fake, flim, bf, record, userName="", userData, userNameEncrypted, mode = 0, attr = 0, hasLoadError = false;
 var tempRes = [{}, {}, {}, {}, {}, {}];
 var displayFlag = [
     {"flag":0,"title":"限定","data":[]},
@@ -105,8 +120,13 @@ $("#loginBtn").click(function(){
     }
     
     isGuestMode = false;
+    hasLoadError = false;
     initRecord()
-    if(Object.keys(record).some(isExisted)){
+    var existed = Object.keys(record).some(isExisted);
+    if (hasLoadError) {
+        return;
+    }
+    if(existed){
         // 有存檔，直接進入
         $("#loginSection").hide();
         $("#appSection").show();
@@ -138,6 +158,7 @@ $("#loginBtn").click(function(){
 // 訪客模式按鈕
 $("#guestBtn").click(function(){
     isGuestMode = true;
+    hasLoadError = false;
     userName = "訪客";
     
     // 嘗試從本地載入訪客數據
@@ -351,12 +372,36 @@ function appendAllSpecialCards(){
 }
 
 function isExisted(e, index, array) {
-    if (CryptoJS.AES.decrypt(e, Math.E.toString()).toString(CryptoJS.enc.Utf8)==userName){
-        console.log(CryptoJS.AES.decrypt(e, Math.E.toString()).toString(CryptoJS.enc.Utf8))
-        userNameEncrypted = e;
-        collected = JSON.parse(CryptoJS.AES.decrypt(record[e][0], Math.E.toString()).toString(CryptoJS.enc.Utf8));
-        bg_list = JSON.parse(CryptoJS.AES.decrypt(record[e][1], Math.E.toString()).toString(CryptoJS.enc.Utf8));
-        return true;
+    var decryptedName;
+    try {
+        decryptedName = CryptoJS.AES.decrypt(e, Math.E.toString()).toString(CryptoJS.enc.Utf8);
+    } catch (err) {
+        console.warn("帳號解密失敗，略過此筆資料:", err);
+        return false;
+    }
+
+    if (decryptedName == userName){
+        console.log(decryptedName);
+        try {
+            var decryptedCollected = CryptoJS.AES.decrypt(record[e][0], Math.E.toString()).toString(CryptoJS.enc.Utf8);
+            var parsedCollected = decodeSavedCollection(decryptedCollected);
+
+            var decryptedBg = CryptoJS.AES.decrypt(record[e][1], Math.E.toString()).toString(CryptoJS.enc.Utf8);
+            var parsedBg = JSON.parse(decryptedBg);
+            if (parsedBg === null || typeof parsedBg !== "object" || Array.isArray(parsedBg)) {
+                throw new Error("背景設定格式不正確");
+            }
+
+            userNameEncrypted = e;
+            collected = parsedCollected;
+            bg_list = parsedBg;
+            return true;
+        } catch (err) {
+            hasLoadError = true;
+            console.error("存檔讀取失敗:", err);
+            alert("存檔解密或解析失敗，為避免覆蓋原有資料，已停止載入。\n請確認資料完整性或稍後再試。");
+            return true;
+        }
     } else {
         return false;
     }
